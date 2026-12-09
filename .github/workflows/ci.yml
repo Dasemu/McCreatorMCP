@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  # MCreator source revision the plugin is compiled against (tag, branch or commit).
+  # Override with the repository variable MCREATOR_REF when a new MCreator build is targeted.
+  MCREATOR_REF: ${{ vars.MCREATOR_REF || '2026.3.41718' }}
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v7
+
+      - name: Set up JetBrains Runtime 25 (same JDK as MCreator)
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25.0.3'
+          distribution: 'jetbrains'
+          java-package: 'jdk+jcef'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Restore MCreator libraries
+        id: mcreator-cache
+        uses: actions/cache@v5
+        with:
+          path: mcreator-sdk
+          key: mcreator-sdk-${{ env.MCREATOR_REF }}-${{ hashFiles('.github/ci/mcreator-libs.init.gradle') }}
+
+      - name: Build MCreator from source
+        if: steps.mcreator-cache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$MCREATOR_REF" https://github.com/MCreator/MCreator.git mcreator-src \
+            || (git clone https://github.com/MCreator/MCreator.git mcreator-src && git -C mcreator-src checkout "$MCREATOR_REF")
+          cd mcreator-src
+          chmod +x gradlew
+          ./gradlew --no-daemon --init-script ../.github/ci/mcreator-libs.init.gradle jar mcpPlusCopyLibs
+          cd ..
+          mkdir -p mcreator-sdk/lib
+          cp mcreator-src/build/mcpplus-lib/*.jar mcreator-sdk/lib/
+          cp mcreator-src/build/libs/mcreator.jar mcreator-sdk/lib/mcreator.jar
+          echo "$MCREATOR_REF" > mcreator-sdk/REF
+          ls mcreator-sdk/lib | wc -l
+
+      - name: Build plugin
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon build -PmcreatorPath="$GITHUB_WORKSPACE/mcreator-sdk"
+
+      - name: Verify plugin archive
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          zip=build/dist/mcreator-mcp-plus-${version}.zip
+          test -f "$zip"
+          unzip -l "$zip" | grep -q ' plugin.json$'
+          unzip -l "$zip" | grep -q 'com/mccreatormcp/McpPlusPlugin.class'
+          unzip -p "$zip" plugin.json | grep -q "\"version\": \"${version}\""
+          echo "Plugin archive OK: $zip"

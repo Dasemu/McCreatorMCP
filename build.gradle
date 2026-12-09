@@ -3,8 +3,9 @@ plugins {
 }
 
 group = 'com.mccreatormcp'
-def baseVersion = '1.0.0'
-// CI passes -PbuildNumber=<run number> so every release has a unique, increasing version
+// Single source of truth for the version: the VERSION file (bumped by .github/workflows/version.yml)
+def baseVersion = file('VERSION').text.trim()
+// Optional -PbuildNumber=<n> appends a build suffix for local builds
 version = findProperty('buildNumber') ? "${baseVersion}-build.${findProperty('buildNumber')}" : baseVersion
 
 // Folder of an MCreator 2026.3+ installation (the one containing the lib folder with mcreator.jar).
