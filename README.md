@@ -156,24 +156,22 @@ El resultado queda en `build/dist/mcreator-mcp-plus-<versión>.zip`. Para copiar
 También se puede definir `MCREATOR_PATH` como variable de entorno. Gradle debe ejecutarse con un JDK 25, por
 ejemplo con `JAVA_HOME` apuntando a la carpeta `jdk` de MCreator.
 
-## Releases automáticas (CI)
+## Automatic releases (CI)
 
-El workflow `.github/workflows/release.yml` se ejecuta en GitHub Actions:
+- `.github/workflows/ci.yml` runs on every push and pull request: it compiles the plugin and checks that the
+  `.zip` is installable (contains `plugin.json` and the main class, with the right version).
+- `.github/workflows/version.yml` bumps the version automatically (see `CLAUDE.md`, section Git workflow) and tags
+  every bump on `main` as `vX.Y.Z`.
+- `.github/workflows/release.yml` builds the plugin on every `vX.Y.Z` tag and publishes a GitHub release with the
+  `.zip` attached.
 
-- **Cada push a `main`**: compila el plugin, comprueba que el `.zip` es instalable (contiene `plugin.json` y la
-  clase principal, con la versión correcta) y publica una **release** con el `.zip` adjunto. La versión es
-  `<versión base>-build.<número de ejecución>`, por ejemplo `v1.0.0-build.12`. Las notas incluyen los cambios desde
-  la release anterior.
-- **Pull requests contra `main`**: solo compila y verifica, sin publicar nada. El `.zip` queda como artefacto de la
-  ejecución.
-- **Manual**: también se puede lanzar desde la pestaña *Actions* (*Run workflow*).
+MCreator does not publish its libraries to Maven, so CI downloads the MCreator source at revision `2026.3.41718`
+and builds it with the same JDK MCreator uses (JetBrains Runtime 25). The result is cached, so it is only built
+the first time. To build against another MCreator version, create the repository variable `MCREATOR_REF`
+(*Settings → Secrets and variables → Actions → Variables*) with the tag, branch or commit.
 
-Como MCreator no publica sus librerías en Maven, la CI descarga el código fuente de MCreator en la revisión
-`2026.3.41718` y lo compila con el mismo JDK que usa MCreator (JetBrains Runtime 25). El resultado se guarda en
-caché, así que solo se compila la primera vez. Para compilar contra otra versión de MCreator, crea la variable de
-repositorio `MCREATOR_REF` (*Settings → Secrets and variables → Actions → Variables*) con el tag, rama o commit.
-
-La versión base está en `build.gradle` (`baseVersion`); súbela cuando haya cambios importantes.
+The version lives in the `VERSION` file; `build.gradle` reads it. Do not edit it by hand except to bump the major
+version in a PR.
 
 ## Estructura
 

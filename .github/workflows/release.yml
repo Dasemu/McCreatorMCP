@@ -1,33 +1,21 @@
-name: Build and release plugin
+name: Release
+
+# Every bump on main is tagged vX.Y.Z by version.yml; each tag builds the package and
+# publishes it as a release (GitHub Releases or Gitea Releases).
 
 on:
   push:
-    branches:
-      - main
-  pull_request:
-    branches:
-      - main
-      - development
-  workflow_dispatch: {}
+    tags: ["v*"]
 
 permissions:
   contents: write
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
-
 env:
-  # MCreator source revision the plugin is compiled against (tag, branch or commit).
-  # Override with the repository variable MCREATOR_REF when a new MCreator build is targeted.
   MCREATOR_REF: ${{ vars.MCREATOR_REF || '2026.3.41718' }}
 
 jobs:
-  build:
-    name: Build plugin
+  release:
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout plugin
         uses: actions/checkout@v7
@@ -63,62 +51,30 @@ jobs:
           echo "$MCREATOR_REF" > mcreator-sdk/REF
           ls mcreator-sdk/lib | wc -l
 
-      - name: Determine version
-        id: version
+      - name: Build
         run: |
-          base=$(sed -n "s/^def baseVersion = '\(.*\)'$/\1/p" build.gradle)
-          echo "version=${base}-build.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
-
-      - name: Build plugin
-        run: |
+          set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon build -PmcreatorPath="$GITHUB_WORKSPACE/mcreator-sdk" -PbuildNumber="$GITHUB_RUN_NUMBER"
+          ./gradlew --no-daemon build -PmcreatorPath="$GITHUB_WORKSPACE/mcreator-sdk"
+          version=$(tr -d '[:space:]' < VERSION)
+          mkdir -p dist
+          cp "build/dist/mcreator-mcp-plus-${version}.zip" "dist/mcreator-mcp-plus-${GITHUB_REF_NAME}.zip"
 
-      - name: Verify plugin archive
-        run: |
-          zip=build/dist/mcreator-mcp-plus-${{ steps.version.outputs.version }}.zip
-          test -f "$zip"
-          unzip -l "$zip" | grep -q ' plugin.json$'
-          unzip -l "$zip" | grep -q 'com/mccreatormcp/McpPlusPlugin.class'
-          unzip -p "$zip" plugin.json | grep -q '"version": "${{ steps.version.outputs.version }}"'
-          echo "Plugin archive OK: $zip"
-
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: mcreator-mcp-plus-${{ steps.version.outputs.version }}
-          path: build/dist/*.zip
-          if-no-files-found: error
-
-  release:
-    name: Publish release
-    needs: build
-    # only commits that land on main are released, pull requests are just built
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download build artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: mcreator-mcp-plus-${{ needs.build.outputs.version }}
-          path: dist
-
-      - name: Create GitHub release
+      - name: Publish release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.build.outputs.version }}
+          TOKEN: ${{ github.token }}
         run: |
-          tag="v${VERSION}"
-          cat > notes.md <<NOTES
-          Automatic build of commit ${GITHUB_SHA::7} on \`main\`, compiled against MCreator \`${MCREATOR_REF}\`.
-
-          **Install:** in MCreator open *Preferences → Plugins → Load plugin*, choose \`mcreator-mcp-plus-${VERSION}.zip\` and restart MCreator.
-          Requires MCreator 2026.3 (build 2026.3.41718 or newer).
-          NOTES
-          gh release create "$tag" dist/*.zip \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "MCreator MCP Plus ${VERSION}" \
-            --notes-file notes.md \
-            --generate-notes \
-            --latest
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if [ "${GITEA_ACTIONS:-}" = true ]; then
+            api="$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY"
+            id=$(curl -fsS -X POST -H "Authorization: token $TOKEN" -H "Content-Type: application/json" \
+              "$api/releases" -d "{\"tag_name\":\"$tag\",\"name\":\"$tag\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin)["id"])')
+            for f in dist/*; do
+              [ -f "$f" ] || continue
+              curl -fsS -X POST -H "Authorization: token $TOKEN" \
+                -F "attachment=@$f" "$api/releases/$id/assets?name=$(basename "$f")" >/dev/null
+            done
+          else
+            GH_TOKEN=$TOKEN gh release create "$tag" --title "$tag" --generate-notes dist/*
+          fi
