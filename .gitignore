@@ -6,3 +6,5 @@ out/
 .vscode/
 .DS_Store
 gradle.properties.local
+mcreator-sdk/
+mcreator-src/
